@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MercadoPDV – Caixa (teste)</title>
+<style>
+:root{--navy:#12254a;--ok:#1f9d55;--err:#c0392b;--bg:#eef1f6;--line:#d9dfe9}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#16202f;font:17px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:40px}
+header{background:var(--navy);color:#fff;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px;margin:10px}
+input,select{width:100%;font:inherit;padding:13px;border:1px solid var(--line);border-radius:10px;margin:4px 0;background:#fff;color:#16202f}
+input[type=checkbox]{width:auto;margin-right:8px}
+button{font:inherit;border:0;border-radius:10px;padding:13px 16px;cursor:pointer;background:var(--navy);color:#fff}
+button.g{background:var(--ok)}button.w{background:#fff;color:#16202f;border:1px solid var(--line)}button:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
+.tabs{display:flex;gap:6px;margin:10px}.tabs button{flex:1;padding:12px 4px;background:#fff;color:#16202f;border:1px solid var(--line)}.tabs button.on{background:var(--navy);color:#fff}
+.pb button.on{background:var(--ok);color:#fff}
+.msg{min-height:22px;margin:6px 12px;font-weight:600}.er{color:var(--err)}.ok{color:var(--ok)}
+.l{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line)}
+.tot{font-size:34px;font-weight:700;text-align:right}
+.aviso{background:#fff4d6;border-radius:8px;padding:8px 10px;font-size:14px;margin:8px 10px}
+.net{margin:6px 12px;font-size:15px}
+small{color:#667085}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+var F=[["dinheiro","Dinheiro"],["pix","Pix"],["debito","Débito"],["credito","Crédito"]];
+var S={tab:"v",cart:[],pags:[],forma:0,chave:null,res:[],terms:[],term:null,sess:null,u:null,uid:null,cat:[],kmv:null,off:!navigator.onLine,sync:false,login:false,noidb:false,bg:false,catBusy:false};
+var $=function(i){return document.getElementById(i)};
+var esc=function(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})};
+var R=function(c){return (c<0?"-":"")+"R$ "+(Math.abs(c)/100).toFixed(2).replace(".",",").replace(/\B(?=(\d{3})+(?!\d))/g,".")};
+function money(s){s=String(s||"").replace(/R\$|\s/g,"");if(!s)return null;if(s.indexOf(",")>-1)s=s.replace(/\./g,"").replace(",",".");if(!/^\d+(\.\d+)?$/.test(s))return NaN;var p=s.split("."),d=((p[1]||"")+"000").slice(0,3),c=parseInt(p[0],10)*100+parseInt(d.slice(0,2),10);return parseInt(d[2],10)>=5?c+1:c}
+function sum(a){return a.reduce(function(x,p){return x+p.valor_centavos},0)}
+function msg(t,ok){var e=$("m");if(e){e.textContent=t||"";e.className="msg "+(ok?"ok":"er")}}
+function uuid(){return (window.crypto&&crypto.randomUUID)?crypto.randomUUID():"x"+Date.now().toString(36)+Math.random().toString(36).slice(2,12)}
+function b64(s){return JSON.parse(atob(s.replace(/-/g,"+").replace(/_/g,"/")))}
+function cpfOk(d){if(!/^\d{11}$/.test(d)||/^(\d)\1+$/.test(d))return false;for(var t=9;t<11;t++){var s=0;for(var i=0;i<t;i++)s+=d[i]*(t+1-i);if((s*10)%11%10!==+d[t])return false}return true}
+function cnpjOk(d){if(!/^\d{14}$/.test(d)||/^(\d)\1+$/.test(d))return false;for(var t=12;t<14;t++){var s=0,w=t-7;for(var i=0;i<t;i++){s+=d[i]*w--;if(w<2)w=9}if((s%11<2?0:11-s%11)!==+d[t])return false}return true}
+
+// ---- Armazenamento no computador (IndexedDB): vendas, catálogo de produtos e códigos de barras ----
+var _db=null;
+function idb(){return _db||(_db=new Promise(function(res,rej){if(!window.indexedDB){rej(new Error("sem IndexedDB"));return}
+  var q=indexedDB.open("pdv",1);
+  q.onupgradeneeded=function(){var d=q.result;d.createObjectStore("vendas",{keyPath:"chave"});d.createObjectStore("produtos",{keyPath:"id"});d.createObjectStore("codigos",{keyPath:"codigo"})};
+  q.onsuccess=function(){res(q.result)};q.onerror=function(){rej(q.error)}}))}
+function tx(st,mode,fn){return idb().then(function(d){return new Promise(function(res,rej){var t=d.transaction(st,mode),r=fn(t.objectStore(st));t.oncomplete=function(){res(r&&r.result)};t.onerror=function(){rej(t.error)};t.onabort=function(){rej(t.error)}})})}
+function put(st,o){return tx(st,"readwrite",function(s){return s.put(o)})}
+function get(st,k){return tx(st,"readonly",function(s){return s.get(k)})}
+function all(st){return tx(st,"readonly",function(s){return s.getAll()})}
+function del(st,k){return tx(st,"readwrite",function(s){return s.delete(k)})}
+function lote(st,a){return tx(st,"readwrite",function(s){s.clear();a.forEach(function(x){s.put(x)})})}
+
+// ---- Configuração, login e contexto guardado ----
+function cfg(){try{return JSON.parse(localStorage.getItem("pdv_cfg")||"null")}catch(e){return null}}
+function tok(){try{return JSON.parse(localStorage.getItem("pdv_tok")||"null")}catch(e){return null}}
+function setTok(j){if(j)localStorage.setItem("pdv_tok",JSON.stringify({access_token:j.access_token,refresh_token:j.refresh_token}));else localStorage.removeItem("pdv_tok")}
+function roleDe(k){try{return b64(k.split(".")[1]).role}catch(e){return ""}}
+function subDe(){try{return b64(tok().access_token.split(".")[1]).sub}catch(e){return ""}}
+function salvaCtx(){try{localStorage.setItem("pdv_ctx",JSON.stringify({uid:S.uid,u:S.u,terms:S.terms,term:S.term,sess:S.sess}))}catch(e){}}
+function ctx(){try{return JSON.parse(localStorage.getItem("pdv_ctx")||"null")}catch(e){return null}}
+
+// ---- Comunicação com o Supabase (só chave pública + login do usuário) ----
+async function refresh(){try{var c=cfg(),r=await fetch(c.url+"/auth/v1/token?grant_type=refresh_token",{method:"POST",headers:{apikey:c.key,"Content-Type":"application/json"},body:JSON.stringify({refresh_token:tok().refresh_token})});if(!r.ok)return false;setTok(await r.json());return true}catch(e){return false}}
+async function api(p,o,again){o=o||{};var c=cfg(),t=tok(),hd={apikey:c.key,"Content-Type":"application/json"},r,j=null;
+  if(t&&!o.anon)hd.Authorization="Bearer "+t.access_token;
+  try{r=await fetch(c.url+p,{method:o.method||"GET",headers:hd,body:o.body?JSON.stringify(o.body):undefined})}
+  catch(e){S.off=true;throw{offline:true,message:"Sem conexão com a internet."}}
+  S.off=false;
+  try{j=await r.json()}catch(e){}
+  if(!o.anon&&(r.status===401||(j&&j.code==="PGRST301"))){if(!again&&t&&t.refresh_token&&await refresh())return api(p,o,true);setTok(null);throw{auth:true,message:"Sessão expirada. Entre de novo."}}
+  if(!r.ok)throw{message:(j&&(j.message||j.msg||j.error_description))||("Erro "+r.status)};
+  return j}
+function rpc(f,b){return api("/rest/v1/rpc/"+f,{method:"POST",body:b})}
+function sel(q){return api("/rest/v1/"+q)}
+async function seguro(f){try{await f()}catch(e){if(e&&e.auth){telaLogin();msg(e.message)}else{if(!$("m"))telaLogin();msg((e&&e.message)||"Erro inesperado.")}}}
+
+// ---- Telas: configuração e login ----
+function telaCfg(){var c=cfg()||{};
+  $("app").innerHTML='<header><b>MercadoPDV · TESTE</b></header><div class="card"><h2>Ligar ao seu projeto</h2><p>Cole o endereço do projeto de <b>TESTE</b> e a chave <b>PÚBLICA</b> (anon ou publishable). <b>Nunca</b> use a chave secreta.</p><input id="cu" placeholder="https://xxxx.supabase.co" autocapitalize="off" value="'+esc(c.url||"")+'"><input id="ck" placeholder="Chave pública" autocapitalize="off" value="'+esc(c.key||"")+'"><div id="m" class="msg"></div><button onclick="salvarCfg()">Salvar</button></div>'}
+function salvarCfg(){var u=$("cu").value.trim().replace(/\/+$/,""),k=$("ck").value.trim();
+  if(!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(u)){msg("Endereço inválido. Deve ser parecido com https://abcdefgh.supabase.co");return}
+  if(!k||/^sb_secret_/.test(k)||roleDe(k)==="service_role"){msg("Chave inválida. Use só a chave PÚBLICA (anon ou publishable), nunca a secreta.");return}
+  localStorage.setItem("pdv_cfg",JSON.stringify({url:u,key:k}));setTok(null);telaLogin()}
+function telaLogin(){
+  $("app").innerHTML='<header><b>MercadoPDV · TESTE</b></header><div class="card"><h2>Entrar</h2><input id="em" type="email" placeholder="E-mail" autocapitalize="off"><input id="pw" type="password" placeholder="Senha"><div id="m" class="msg"></div><button class="g" onclick="seguro(entrar)">Entrar</button> <button class="w" onclick="telaCfg()">Trocar projeto</button></div>';
+  $("pw").onkeydown=function(e){if(e.key==="Enter")seguro(entrar)}}
+async function entrar(){var j=await api("/auth/v1/token?grant_type=password",{method:"POST",anon:true,body:{email:$("em").value.trim(),password:$("pw").value}});
+  setTok(j);await carregar()}
+async function contagens(){var l=[];try{l=await all("vendas")}catch(e){}l=l.filter(function(x){return x.uid===S.uid});
+  return{pend:l.filter(function(x){return x.status==="pendente"}).length,erro:l.filter(function(x){return x.status==="erro"}).length,lista:l}}
+async function sair(){var c=await contagens();
+  if(c.pend||c.erro){if(!confirm("Há "+(c.pend+c.erro)+" venda(s) sem enviar. Elas ficam salvas no computador e serão enviadas quando você entrar de novo. Sair mesmo?"))return}
+  setTok(null);localStorage.removeItem("pdv_ctx");S.cart=[];S.pags=[];S.sess=null;S.uid=null;telaLogin()}
+
+// ---- Dados do usuário e do caixa ----
+async function carregar(){S.uid=subDe();
+  try{var u=await sel("usuarios?select=id,nome,papel,loja_id&auth_id=eq."+S.uid);
+    if(!u.length){setTok(null);telaLogin();msg("Seu login ainda não está ligado a um usuário do sistema.");return}
+    S.u=u[0];S.terms=await sel("terminais?select=id,nome,loja_id&ativo=eq.true&order=nome");
+    if(!S.terms.length){setTok(null);telaLogin();msg("Nenhum caixa (terminal) disponível para este usuário.");return}
+    var t=localStorage.getItem("pdv_term");S.term=S.terms.some(function(x){return x.id===t})?t:S.terms[0].id;
+    await sessao();salvaCtx()}
+  catch(e){if(!e.offline)throw e;var c=ctx();if(!c||c.uid!==S.uid)throw e;S.u=c.u;S.terms=c.terms;S.term=c.term;S.sess=c.sess}
+  tela();iniciaBg();catalogo();tick()}
+async function sessao(){var r=await sel("caixa_sessoes?select=id,fundo_inicial_centavos&status=eq.aberta&terminal_id=eq."+S.term);S.sess=r[0]||null}
+async function trocaTerm(v){S.term=v;localStorage.setItem("pdv_term",v);S.cart=[];S.pags=[];await sessao();salvaCtx();tela()}
+function tela(){
+  var h='<header><b>MercadoPDV · TESTE</b><span>'+esc(S.u.nome)+' · '+esc(S.u.papel)+' <button class="w" onclick="seguro(sair)">Sair</button></span></header><div class="aviso">Pagamentos SIMULADOS: nada é cobrado. Notas fiscais: só PEDIDOS pendentes, sem valor fiscal.</div><div class="net" id="net"></div>';
+  h+='<div class="card"><label><small>Caixa (terminal)</small><select onchange="seguro(function(){return trocaTerm(this.value)}.bind(this))">'+S.terms.map(function(x){return '<option value="'+esc(x.id)+'"'+(x.id===S.term?" selected":"")+'>'+esc(x.nome)+'</option>'}).join("")+'</select></label>';
+  h+=S.sess?'<p>Caixa <b>aberto</b> · fundo '+R(S.sess.fundo_inicial_centavos)+'</p>':'<p>Caixa <b>fechado</b>.</p><input id="fu" inputmode="decimal" placeholder="Dinheiro inicial (ex.: 100,00)"><button class="g" onclick="seguro(abrir)">Abrir caixa</button>';
+  h+='</div><div id="m" class="msg"></div>';
+  if(S.sess)h+='<div class="tabs"><button id="t_v" onclick="setTab(\'v\')">Venda</button><button id="t_c" onclick="setTab(\'c\')">Caixa</button><button id="t_e" onclick="setTab(\'e\')">Extrato</button><button id="t_n" onclick="setTab(\'n\')">Notas</button></div><div id="corpo"></div>';
+  $("app").innerHTML=h;if(S.sess)setTab(S.tab);pinta()}
+async function abrir(){var c=money($("fu").value);if(c===null||isNaN(c)||c<0){msg("Informe o dinheiro inicial.");return}
+  await rpc("abrir_caixa",{p_terminal:S.term,p_fundo_centavos:c});await sessao();salvaCtx();tela();msg("Caixa aberto.",1)}
+function setTab(t){S.tab=t;["v","c","e","n"].forEach(function(k){$("t_"+k).className=k===t?"on":""});msg("");
+  if(t==="v")venda();else if(t==="c")seguro(caixaTab);else if(t==="e")seguro(extratoTab);else seguro(notasTab)}
+
+// ---- Catálogo local (para ler código de barras mesmo sem internet) ----
+async function catalogo(){if(S.off||S.catBusy)return;S.catBusy=true;
+  try{var P=[],C=[],o=0,b;
+    do{b=await sel("produtos?select=id,nome,marca,preco_venda_centavos&ativo=eq.true&order=id&limit=1000&offset="+o);P=P.concat(b);o+=1000}while(b.length===1000);
+    o=0;do{b=await sel("codigos_barras?select=codigo,produto_id&order=codigo&limit=1000&offset="+o);C=C.concat(b);o+=1000}while(b.length===1000);
+    await lote("produtos",P);await lote("codigos",C);S.cat=P;localStorage.setItem("pdv_cat",String(Date.now()))}
+  catch(e){}finally{S.catBusy=false}}
+async function acharCod(v){
+  try{var c=await get("codigos",v);if(c){var p=S.cat.find(function(x){return x.id===c.produto_id})||await get("produtos",c.produto_id);if(p)return p}}catch(e){}
+  if(S.off)return null;
+  var r=await sel("codigos_barras?select=produto_id&codigo=eq."+v+"&limit=1");if(!r.length)return null;
+  var q=await sel("produtos?select=id,nome,marca,preco_venda_centavos&ativo=eq.true&id=eq."+r[0].produto_id);return q[0]||null}
+
+// ---- Venda ----
+function venda(){
+  $("corpo").innerHTML='<div class="card"><input id="cod" inputmode="numeric" placeholder="Código de barras (Enter)"><input id="bq" placeholder="Ou busque pelo nome"><div id="res"></div></div><div id="carr"></div><div id="pg"></div>';
+  $("cod").onkeydown=function(e){if(e.key==="Enter")seguro(lerCod)};
+  var bt;$("bq").oninput=function(){clearTimeout(bt);bt=setTimeout(function(){seguro(buscar)},350)};
+  S.res=[];desenha();$("cod").focus()}
+async function lerCod(){var v=$("cod").value.replace(/\D/g,"");if(!v)return;
+  var p=await acharCod(v);if(!p){msg("Código "+v+" não cadastrado"+(S.off?" (catálogo do computador, sem internet)":"")+".");return}
+  add(p);$("cod").value="";msg("")}
+async function buscar(){var q=$("bq").value.replace(/[(),*%]/g,"").trim().toLowerCase();if(q.length<2){S.res=[];lista();return}
+  if(S.cat.length)S.res=S.cat.filter(function(p){return (p.nome+" "+(p.marca||"")).toLowerCase().indexOf(q)>-1}).slice(0,15);
+  else if(S.off)S.res=[];
+  else S.res=await sel("produtos?select=id,nome,marca,preco_venda_centavos&ativo=eq.true&nome=ilike.*"+encodeURIComponent(q)+"*&order=nome&limit=15");
+  lista()}
+function lista(){$("res").innerHTML=S.res.map(function(p,i){return '<div class="l"><span>'+esc(p.nome)+'<br><small>'+esc(p.marca||"")+' · '+R(p.preco_venda_centavos)+'</small></span><button class="w" onclick="addR('+i+')">Adicionar</button></div>'}).join("")}
+function addR(i){add(S.res[i])}
+function add(p){var it=S.cart.find(function(x){return x.id===p.id});if(it)it.qtd++;else S.cart.push({id:p.id,nome:p.nome,preco:p.preco_venda_centavos,qtd:1});S.chave=null;desenha()}
+function mud(n,d){S.cart[n].qtd+=d;if(S.cart[n].qtd<=0)S.cart.splice(n,1);S.chave=null;desenha()}
+function total(){return S.cart.reduce(function(s,i){return s+i.preco*i.qtd},0)}
+function desenha(){
+  $("carr").innerHTML='<div class="card"><b>Carrinho</b>'+(S.cart.length?S.cart.map(function(i,n){return '<div class="l"><span>'+esc(i.nome)+'<br><small>'+R(i.preco)+' × '+i.qtd+'</small></span><span><button class="w" onclick="mud('+n+',-1)">−</button> <button class="w" onclick="mud('+n+',1)">+</button> <b>'+R(i.preco*i.qtd)+'</b></span></div>'}).join(""):'<p>Vazio. Leia um código ou busque pelo nome.</p>')+'<div class="tot">'+R(total())+'</div></div>';
+  pagamento()}
+function forma(k){S.forma=k;pagamento()}
+function pagamento(){var t=total(),pago=sum(S.pags),rp=$("rp")?$("rp").value:"",rv=$("rv")?$("rv").value:"",dc=$("doc")?$("doc").value:"",nf=$("nf")?$("nf").checked:false;
+  if(!S.cart.length){$("pg").innerHTML="";return}
+  if(S.off)S.forma=0;
+  $("pg").innerHTML='<div class="card">'+(S.off?'<p class="aviso" style="margin:0 0 8px">🔴 <b>Sem internet:</b> só dinheiro. A venda fica salva no computador e é enviada sozinha quando a internet voltar.</p>':'')
+   +'<div class="row pb">'+F.map(function(x,k){return '<button class="'+(S.forma===k?"on":"w")+'"'+(S.off&&k>0?" disabled":"")+' onclick="forma('+k+')">'+x[1]+'</button>'}).join("")+'</div>'
+   +'<input id="rp" inputmode="decimal" placeholder="Valor desta forma (vazio = o que falta)" value="'+esc(rp)+'"><button class="w" onclick="addPag()">➕ Adicionar forma (dividir)</button>'
+   +S.pags.map(function(p,i){return '<div class="l"><span>'+esc(F.find(function(x){return x[0]===p.forma})[1])+'</span><span>'+R(p.valor_centavos)+' <button class="w" onclick="delPag('+i+')">×</button></span></div>'}).join("")
+   +(S.pags.length?'<p><b>'+(pago>=t?"Pago. Troco: "+R(pago-t):"Falta "+R(t-pago))+'</b></p>':'<input id="rv" inputmode="decimal" placeholder="Valor recebido em dinheiro (opcional)" value="'+esc(rv)+'">')
+   +'<label style="display:block;margin-top:8px"><input type="checkbox" id="nf"'+(nf?" checked":"")+'> Emitir nota fiscal (fica PENDENTE)</label><input id="doc" inputmode="numeric" placeholder="CPF ou CNPJ na nota (opcional)" value="'+esc(dc)+'">'
+   +'<button class="g" id="fin" onclick="seguro(finalizar)" style="width:100%;margin-top:8px">Finalizar venda</button></div>'}
+function addPag(){var t=total(),falta=t-sum(S.pags);if(falta<=0){msg("Já está pago.");return}
+  var s=$("rp").value.trim(),v=s?money(s):falta;if(v===null||isNaN(v)||v<=0){msg("Valor inválido.");return}
+  var f=F[S.forma][0];if(S.off&&f!=="dinheiro"){msg("Sem internet: só dinheiro.");return}
+  if(f!=="dinheiro"&&v>falta){msg("Só dinheiro pode passar do que falta ("+R(falta)+").");return}
+  S.pags.push({forma:f,valor_centavos:v});S.chave=null;msg("");$("rp").value="";pagamento()}
+function delPag(i){S.pags.splice(i,1);S.chave=null;pagamento()}
+
+// ---- Registrar a venda: 1º salva no computador, 2º envia ao banco ----
+async function enviar(r){
+  try{var id=await rpc("registrar_venda_web",{p_loja:r.loja,p_terminal:r.terminal,p_chave:r.chave,
+      p_itens:r.itens.map(function(i){return{produto_id:i.id,quantidade:i.qtd}}),p_pagamentos:r.pagamentos,
+      p_ocorrido_em:r.ocorrido_em,p_offline:!!r.offline,p_cpf_cnpj:r.doc||null,p_total_cliente:r.total});
+    r.venda_id=id;r.status="enviada";r.erro="";
+    try{var n=await sel("vendas?select=numero&id=eq."+id);r.numero=n[0]?n[0].numero:null}catch(e){}
+    await put("vendas",r);
+    try{await notaDe(r)}catch(e){}
+    return{ok:true}}
+  catch(e){if(e&&e.offline){r.offline=true;try{await put("vendas",r)}catch(x){}return{net:true}}if(e&&e.auth)throw e;return{err:(e&&e.message)||"Erro"}}}
+async function notaDe(r){if(!r.nota||r.notaOk||!r.venda_id)return;
+  await rpc("solicitar_nota",{p_venda:r.venda_id,p_cpf_cnpj:r.doc||null});r.notaOk=true;await put("vendas",r)}
+async function finalizar(){var t=total();if(!S.cart.length)return;
+  var pg=S.pags.map(function(p){return{forma:p.forma,valor_centavos:p.valor_centavos}});
+  if(!pg.length){var v=t,f=F[S.forma][0];if(f==="dinheiro"){var rv=$("rv")?$("rv").value.trim():"";if(rv){v=money(rv);if(v===null||isNaN(v)||v<t){msg("Valor recebido menor que o total.");return}}}pg=[{forma:f,valor_centavos:v}]}
+  else if(sum(pg)<t){msg("Faltam "+R(t-sum(pg))+" para fechar a venda.");return}
+  var cash=pg.every(function(p){return p.forma==="dinheiro"});
+  if(!cash&&S.off){msg("Sem internet: só dinheiro. Pix, cartão e crediário precisam de conexão.");return}
+  var doc=$("doc")?$("doc").value.replace(/\D/g,""):"";if(doc&&!(cpfOk(doc)||cnpjOk(doc))){msg("CPF/CNPJ da nota inválido.");return}
+  if(S.noidb&&S.off){msg("O armazenamento do computador não está disponível: não dá para vender sem internet.");return}
+  if(!S.chave)S.chave="web-"+uuid();      // mesma chave em reenvio: nunca duplica a venda
+  var rec={chave:S.chave,uid:S.uid,loja:S.terms.find(function(x){return x.id===S.term}).loja_id,terminal:S.term,sessao:S.sess.id,
+    ocorrido_em:new Date().toISOString(),itens:S.cart.map(function(i){return{id:i.id,nome:i.nome,preco:i.preco,qtd:i.qtd}}),
+    pagamentos:pg,total:t,doc:doc||null,nota:!!($("nf")&&$("nf").checked),notaOk:false,status:"pendente",erro:"",numero:null,venda_id:null,offline:S.off};
+  var b=$("fin");b.disabled=true;
+  try{
+    if(cash){try{await put("vendas",rec)}catch(e){if(S.off)throw{message:"Não consegui salvar no computador. Venda NÃO registrada."}}}   // 1º: salva no computador
+    var o=S.off?{net:true}:await enviar(rec);                                                                                        // 2º: envia ao banco
+    if(o.err){if(cash)try{await del("vendas",rec.chave)}catch(e){}throw{message:o.err}}
+    if(!cash&&o.net)throw{message:"Sem conexão. A venda NÃO foi registrada. Tente de novo."}
+    S.cart=[];S.pags=[];S.chave=null;recibo(rec);pinta()}
+  catch(e){b.disabled=false;throw e}}
+function recibo(r){
+  var st=r.status==="enviada"?'<p class="ok"><b>✅ Venda nº '+esc(r.numero||"?")+' registrada no banco e salva no computador.</b></p>':'<p style="color:#b7791f"><b>🟡 Venda SALVA NO COMPUTADOR.</b> Ainda não foi para o banco: será enviada sozinha quando a internet voltar. Não limpe os dados do navegador.</p>';
+  $("corpo").innerHTML='<div class="card"><h2>Comprovante</h2>'+st+'<p><small>DEMONSTRAÇÃO · SEM VALOR FISCAL · pagamento simulado</small></p>'
+   +r.pagamentos.map(function(p){return '<div class="l"><span>'+esc(F.find(function(x){return x[0]===p.forma})[1])+'</span><span>'+R(p.valor_centavos)+'</span></div>'}).join("")
+   +'<div class="l"><b>Total</b><b>'+R(r.total)+'</b></div>'+(sum(r.pagamentos)>r.total?'<div class="l"><span>Troco</span><span>'+R(sum(r.pagamentos)-r.total)+'</span></div>':'')
+   +(r.nota?'<p>🧾 Nota fiscal: <b>pedida (PENDENTE)</b>'+(r.doc?' · CPF/CNPJ '+esc(r.doc):'')+'. A emissão real ainda não está conectada.</p>':'')
+   +'<button class="g" onclick="venda()">Nova venda</button></div>'}
+
+// ---- Enviar o que ficou guardado, sempre em ordem, sem duplicar ----
+async function sync(){if(S.sync||!S.uid)return;S.sync=true;
+  try{var l=(await all("vendas")).filter(function(x){return x.uid===S.uid&&(x.status==="pendente"||(x.status==="enviada"&&x.nota&&!x.notaOk))}).sort(function(a,b){return a.ocorrido_em<b.ocorrido_em?-1:1});
+    for(var i=0;i<l.length;i++){var r=l[i];
+      if(r.status==="pendente"){var o=await enviar(r);if(o.net)break;if(o.err){r.status="erro";r.erro=o.err;await put("vendas",r)}}
+      else{try{await notaDe(r)}catch(e){if(e&&e.offline)break;if(e&&e.auth)throw e}}}}
+  finally{S.sync=false}}
+async function reenviar(k){var r=await get("vendas",k);if(!r)return;r.status="pendente";r.erro="";await put("vendas",r);await sync();pinta();if(S.tab==="e")seguro(extratoTab)}
+async function pinta(){var e=$("net");if(!e)return;var c=await contagens();
+  e.innerHTML=(S.off?"🔴 <b>Offline</b>":"🟢 Online")+(c.pend?" · <b>"+c.pend+" venda(s) para enviar</b>":"")+(c.erro?" · ⚠ "+c.erro+" com erro":"")+(S.login?" · <b>entre de novo para enviar</b>":"")+(S.noidb?" · ⚠ armazenamento do computador indisponível":"")}
+async function tick(){if(!tok()||!S.uid)return;
+  try{await sync();S.login=false;if(!S.off&&Date.now()-(+localStorage.getItem("pdv_cat")||0)>300000)catalogo()}catch(e){if(e&&e.auth)S.login=true}
+  pinta()}
+function iniciaBg(){if(S.bg)return;S.bg=true;setInterval(tick,30000);
+  window.addEventListener("online",function(){S.off=false;tick();if(S.tab==="v"&&$("pg"))pagamento()});
+  window.addEventListener("offline",function(){S.off=true;pinta();if(S.tab==="v"&&$("pg"))pagamento()})}
+
+// ---- Caixa: sangria, suprimento e fechamento ----
+async function caixaTab(){var e=await rpc("dinheiro_esperado",{p_sessao:S.sess.id});
+  $("corpo").innerHTML='<div class="card"><p>Dinheiro esperado na gaveta: <b>'+R(e)+'</b></p><h3>Sangria / suprimento</h3><select id="mt"><option value="sangria">Sangria (tirar dinheiro)</option><option value="suprimento">Suprimento (colocar dinheiro)</option></select><input id="mv" inputmode="decimal" placeholder="Valor"><input id="mm" placeholder="Motivo"><button onclick="seguro(mover)">Registrar</button></div><div class="card"><h3>Fechar caixa</h3><input id="fc" inputmode="decimal" placeholder="Dinheiro contado na gaveta"><button class="g" onclick="seguro(fechar)">Fechar caixa</button></div>'}
+async function mover(){var v=money($("mv").value),t=$("mt").value,m=$("mm").value.trim();
+  if(v===null||isNaN(v)||v<=0){msg("Informe um valor válido.");return}if(m.length<3){msg("Informe o motivo.");return}
+  var sig=t+"|"+v+"|"+m;if(!S.kmv||S.kmv.sig!==sig)S.kmv={sig:sig,k:"mv-"+uuid()};
+  await rpc("movimentar_caixa",{p_sessao:S.sess.id,p_tipo:t,p_valor_centavos:v,p_motivo:m,p_chave:S.kmv.k});S.kmv=null;
+  await caixaTab();msg("Registrado: "+t+" de "+R(v)+".",1)}
+async function fechar(){var c=money($("fc").value);if(c===null||isNaN(c)||c<0){msg("Informe o dinheiro contado.");return}
+  var n=await contagens();if(n.pend||n.erro){msg("Há "+(n.pend+n.erro)+" venda(s) que ainda não foram para o banco. Reconecte e envie antes de fechar o caixa (veja a aba Extrato).");return}
+  if(!confirm("Fechar o caixa contando "+R(c)+"? Depois de fechar, não dá para vender neste caixa."))return;
+  var r=await rpc("fechar_caixa",{p_sessao:S.sess.id,p_contado_centavos:c});S.sess=null;S.cart=[];S.pags=[];salvaCtx();tela();
+  msg("Caixa fechado. Esperado "+R(r.esperado)+", contado "+R(r.contado)+", diferença "+R(r.diferenca)+".",r.diferenca===0)}
+
+// ---- Extrato (cópia do computador) e Notas ----
+async function extratoTab(){var c=await contagens();
+  var l=c.lista.sort(function(a,b){return a.ocorrido_em<b.ocorrido_em?1:-1}).slice(0,30);
+  $("corpo").innerHTML='<div class="card"><b>Vendas guardadas neste computador</b><p><small>✅ enviada ao banco · 🟡 só no computador, aguardando internet · ⚠ o banco recusou</small></p>'
+   +(l.length?l.map(function(x){var s=x.status==="enviada"?"✅":x.status==="pendente"?"🟡":"⚠";
+     return '<div class="l"><span>'+s+' '+(x.numero?'Nº '+esc(x.numero):'sem número ainda')+'<br><small>'+new Date(x.ocorrido_em).toLocaleString("pt-BR")+(x.nota?' · 🧾 nota '+(x.notaOk?'pedida':'a pedir'):'')+(x.erro?'<br><span class="er">'+esc(x.erro)+'</span>':'')+'</small></span><span><b>'+R(x.total)+'</b>'+(x.status==="erro"?' <button class="w" onclick="seguro(function(){return reenviar(\''+esc(x.chave)+'\')})">Tentar de novo</button>':'')+'</span></div>'}).join(""):'<p>Nenhuma venda ainda.</p>')+'</div>'}
+async function notasTab(){var loc=(await all("vendas")).filter(function(x){return x.uid===S.uid&&x.nota&&!x.notaOk}),n=[],nums={};
+  if(!S.off){n=await sel("notas_fiscais?select=venda_id,status,cpf_cnpj,criado_em,motivo_rejeicao&order=criado_em.desc&limit=20");
+    if(n.length){var vs=await sel("vendas?select=id,numero,total_centavos&id=in.("+n.map(function(x){return x.venda_id}).join(",")+")");vs.forEach(function(v){nums[v.id]=v})}}
+  var ST={pendente:"🟡 Pendente (emissão real não conectada)",emitida:"✅ Emitida",rejeitada:"❌ Rejeitada",cancelada:"Cancelada"};
+  $("corpo").innerHTML='<div class="card"><b>Notas fiscais</b><p class="aviso" style="margin:8px 0">A emissão real ainda não está conectada: todos os pedidos ficam <b>PENDENTES</b>. Nada aqui tem valor fiscal.</p>'
+   +loc.map(function(x){return '<div class="l"><span>🟡 Aguardando envio<br><small>'+new Date(x.ocorrido_em).toLocaleString("pt-BR")+'</small></span><b>'+R(x.total)+'</b></div>'}).join("")
+   +n.map(function(x){var v=nums[x.venda_id]||{};return '<div class="l"><span>Venda nº '+esc(v.numero||"?")+'<br><small>'+esc(ST[x.status]||x.status)+(x.cpf_cnpj?' · '+esc(x.cpf_cnpj):'')+(x.motivo_rejeicao?' · '+esc(x.motivo_rejeicao):'')+'</small></span><b>'+R(v.total_centavos||0)+'</b></div>'}).join("")
+   +(!loc.length&&!n.length?'<p>Nenhum pedido de nota.</p>':'')+'</div>'}
+
+// ---- Painel de gestão (aparece só para gerente e proprietário) ----
+(function () {
+  var G = { sec: "rev", k: null };
+  var _tela = tela, _setTab = setTab;
+  function ger() { return S.u && (S.u.papel === "gerente" || S.u.papel === "proprietario"); }
+
+  // Acrescenta a aba "Gestão" ao lado das outras
+  tela = function () {
+    _tela();
+    if (ger() && S.sess && $("t_c") && !$("t_g")) {
+      var b = document.createElement("button");
+      b.id = "t_g"; b.textContent = "Gestão"; b.setAttribute("onclick", "setTab('g')");
+      $("t_c").parentNode.appendChild(b);
+      if (S.tab === "g") setTab("g");
+    }
+  };
+  setTab = function (t) {
+    if (t !== "g") { _setTab(t); var g = $("t_g"); if (g) g.className = ""; return; }
+    S.tab = "g";
+    ["v", "c", "e", "n", "g"].forEach(function (k) { var b = $("t_" + k); if (b) b.className = k === "g" ? "on" : ""; });
+    msg(""); seguro(gestao);
+  };
+
+  async function gestao() {
+    $("corpo").innerHTML = '<div class="row" style="margin:10px">'
+      + '<button class="w" onclick="gSec(\'rev\')">Revisar</button><button class="w" onclick="gSec(\'ven\')">Vendedores</button>'
+      + '<button class="w" onclick="gSec(\'est\')">Estoque</button><button class="w" onclick="gSec(\'fec\')">Fechamentos</button></div><div id="gc"></div>';
+    await window.gSec(G.sec);
+  }
+  window.gSec = async function (s) {
+    G.sec = s; $("gc").innerHTML = '<div class="card">Carregando…</div>';
+    try { await ({ rev: gRev, ven: gVen, est: gEst, fec: gFec })[s](); }
+    catch (e) { if (e && e.auth) { telaLogin(); msg(e.message); } else $("gc").innerHTML = '<div class="card er">' + esc((e && e.message) || "Erro") + '</div>'; }
+  };
+  var dt = function (x) { return new Date(x).toLocaleString("pt-BR"); };
+  function nomes(u) { var n = {}; u.forEach(function (x) { n[x.id] = x.nome; }); return n; }
+
+  // ---- Vendas marcadas para revisão ----
+  async function gRev() {
+    var v = await sel("vendas?select=id,numero,total_centavos,origem,ocorrido_em,criado_em,motivo_revisao&revisar=eq.true&order=numero.desc&limit=30");
+    $("gc").innerHTML = '<div class="card"><b>Vendas para revisar (' + v.length + ')</b><p><small>Vendas offline sem estoque, ou com total diferente do servidor.</small></p>'
+      + (v.length ? v.map(function (x) {
+        return '<div class="l"><span>Nº ' + x.numero + ' · ' + (x.origem === "offline" ? "offline" : "online") + '<br><small>' + dt(x.ocorrido_em || x.criado_em) + '<br>' + esc(x.motivo_revisao || "") + '</small></span>'
+          + '<span style="text-align:right"><b>' + R(x.total_centavos) + '</b><br><button class="w" onclick="gRevisada(\'' + esc(x.id) + '\')">Marcar revisada</button></span></div>';
+      }).join("") : '<p>Nenhuma venda para revisar. ✅</p>') + '</div>';
+  }
+  window.gRevisada = function (id) {
+    var o = prompt("Observação da revisão (ex.: estoque conferido):"); if (o === null) return;
+    seguro(async function () { await rpc("marcar_venda_revisada", { p_venda: id, p_obs: o || null }); await window.gSec("rev"); msg("Venda marcada como revisada.", 1); });
+  };
+
+  // ---- Vendas por vendedor (últimas 100) ----
+  async function gVen() {
+    var v = await sel("vendas?select=id,operador_id,total_centavos,criado_em&status=eq.concluida&order=criado_em.desc&limit=100");
+    var nm = nomes(await sel("usuarios?select=id,nome"));
+    var pg = v.length ? await sel("pagamentos?select=venda_id,forma,valor_centavos&venda_id=in.(" + v.map(function (x) { return x.id; }).join(",") + ")") : [];
+    var dono = {}; v.forEach(function (x) { dono[x.id] = x.operador_id; });
+    var g = {}, tot = 0;
+    v.forEach(function (x) { var a = g[x.operador_id] = g[x.operador_id] || { n: 0, t: 0, f: {} }; a.n++; a.t += x.total_centavos; tot += x.total_centavos; });
+    pg.forEach(function (p) { var a = g[dono[p.venda_id]]; if (a) a.f[p.forma] = (a.f[p.forma] || 0) + p.valor_centavos; });
+    var FN = { dinheiro: "Dinheiro", pix: "Pix", debito: "Débito", credito: "Crédito", crediario: "Crediário" };
+    $("gc").innerHTML = '<div class="card"><b>Vendas por vendedor</b><p><small>Últimas ' + v.length + ' vendas · total ' + R(tot) + '. Em "Dinheiro" entra o valor recebido, antes do troco.</small></p>'
+      + (Object.keys(g).length ? Object.keys(g).map(function (k) {
+        var a = g[k];
+        return '<div class="l"><span><b>' + esc(nm[k] || "Usuário") + '</b><br><small>' + a.n + ' venda(s) · ticket médio ' + R(Math.round(a.t / a.n)) + '<br>'
+          + Object.keys(a.f).map(function (f) { return esc(FN[f] || f) + " " + R(a.f[f]); }).join(" · ") + '</small></span><b>' + R(a.t) + '</b></div>';
+      }).join("") : '<p>Nenhuma venda ainda.</p>') + '</div>';
+  }
+
+  // ---- Estoque ----
+  async function gEst() {
+    var e = await sel("estoque_loja?select=produto_id,quantidade,estoque_minimo&order=quantidade.asc&limit=100");
+    var nm = {}; S.cat.forEach(function (p) { nm[p.id] = p.nome; });
+    $("gc").innerHTML = '<div class="card"><b>Estoque (menores saldos primeiro)</b>'
+      + (e.length ? e.map(function (x) {
+        var lo = Number(x.quantidade) <= Number(x.estoque_minimo);
+        return '<div class="l"><span>' + esc(nm[x.produto_id] || "Produto") + '</span><b class="' + (lo ? "er" : "ok") + '">' + Number(x.quantidade) + (lo ? " ⚠" : "") + '</b></div>';
+      }).join("") : '<p>Sem estoque cadastrado.</p>') + '</div>'
+      + '<div class="card"><b>Registrar movimentação</b><input id="gcod" inputmode="numeric" placeholder="Código de barras do produto">'
+      + '<select id="gtp"><option value="compra">Entrada por compra</option><option value="devolucao">Devolução de cliente</option><option value="perda">Perda / avaria</option><option value="ajuste">Ajuste (use + ou −)</option></select>'
+      + '<input id="gqt" inputmode="decimal" placeholder="Quantidade"><input id="gmo" placeholder="Motivo"><button class="g" onclick="gMov()">Registrar</button></div>';
+  }
+  window.gMov = function () {
+    seguro(async function () {
+      var p = await acharCod($("gcod").value.replace(/\D/g, "")); if (!p) { msg("Produto não encontrado."); return; }
+      var qs = $("gqt").value.trim().replace(",", "."), q = Number(qs), t = $("gtp").value, m = $("gmo").value.trim();
+      if (qs === "" || !isFinite(q) || q === 0) { msg("Quantidade inválida."); return; }
+      if (m.length < 3) { msg("Informe o motivo."); return; }
+      var sig = p.id + "|" + t + "|" + q + "|" + m; if (!G.k || G.k.sig !== sig) G.k = { sig: sig, k: "es-" + uuid() };
+      await rpc("movimentar_estoque", { p_loja: S.terms.find(function (x) { return x.id === S.term; }).loja_id, p_produto: p.id, p_tipo: t, p_quantidade: q, p_motivo: m, p_chave: G.k.k });
+      G.k = null; await window.gSec("est"); msg("Estoque atualizado: " + p.nome + ".", 1);
+    });
+  };
+
+  // ---- Fechamentos de caixa ----
+  async function gFec() {
+    var s = await sel("caixa_sessoes?select=id,aberta_por,fechada_por,aberta_em,fechada_em,status,dinheiro_esperado_centavos,dinheiro_contado_centavos,diferenca_centavos&order=aberta_em.desc&limit=20");
+    var nm = nomes(await sel("usuarios?select=id,nome"));
+    $("gc").innerHTML = '<div class="card"><b>Caixas (últimos 20)</b>'
+      + (s.length ? s.map(function (x) {
+        var fe = x.status === "fechada";
+        return '<div class="l"><span>' + (fe ? "Fechado" : "🟢 Aberto") + ' · aberto por ' + esc(nm[x.aberta_por] || "?") + (fe ? ' · fechado por ' + esc(nm[x.fechada_por] || "?") : "")
+          + '<br><small>' + dt(x.aberta_em) + (fe ? '<br>esperado ' + R(x.dinheiro_esperado_centavos) + ' · contado ' + R(x.dinheiro_contado_centavos) : "") + '</small></span>'
+          + (fe ? '<b class="' + (x.diferenca_centavos ? "er" : "ok") + '">' + (x.diferenca_centavos ? "Dif. " + R(x.diferenca_centavos) : "Sem diferença") + '</b>' : "") + '</div>';
+      }).join("") : '<p>Nenhum caixa ainda.</p>') + '</div>';
+  }
+})();
+
+// ---- Início ----
+(async function(){
+  try{S.cat=await all("produtos")}catch(e){S.noidb=true}
+  try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
+  if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(function(){});
+  if(!cfg())telaCfg();else if(!tok())telaLogin();else seguro(carregar)})();
+</script>
+</body>
+</html>
